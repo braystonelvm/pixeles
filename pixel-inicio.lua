@@ -1,4 +1,4 @@
--- LocalScript en StarterPlayer -> StarterPlayerScripts
+-- Sistema Logger Total + HUD de Posición en Vivo + Copiado al Portapapeles
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -8,23 +8,28 @@ local Workspace = game:GetService("Workspace")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
+-- Limpiar versión anterior si vuelves a ejecutar el script
+if PlayerGui:FindFirstChild("TelemetriaLoggerGUI") then
+	PlayerGui.TelemetriaLoggerGUI:Destroy()
+end
+
 -- ==========================================
 -- CONFIGURACIÓN DEL REGISTRADOR
 -- ==========================================
 local CONFIG = {
-	IntervaloMovimiento = 1.5, -- Segundos entre cada registro de posición/estado
-	DistanciaMinimaMov = 2,    -- Studs mínimos que debes moverte para registrar posición
-	MaxLogsEnPantalla = 80,    -- Límite de líneas en la UI para evitar lag
-	RangoDeteccionEnemigos = 60, -- Distancia en studs para detectar NPCs cercanos
-	TeclaToggleUI = Enum.KeyCode.F4 -- Tecla para ocultar/mostrar la ventana de logs
+	IntervaloMovimiento = 1.5,  -- Segundos entre cada registro automático de posición en el historial
+	DistanciaMinimaMov = 3,     -- Studs mínimos que debes moverte para registrar en el historial
+	MaxLogsEnPantalla = 100,    -- Límite de líneas visibles en la UI
+	MaxLogsEnMemoria = 1000,    -- Límite de líneas guardadas para copiar
+	RangoDeteccionEnemigos = 60,-- Distancia en studs para detectar NPCs cercanos
+	TeclaToggleUI = Enum.KeyCode.F4 -- Tecla para ocultar/mostrar la ventana
 }
 
 local LogsGuardados = {}
 local Pausado = false
-local FiltroActual = "TODOS" -- TODOS, MOV, COMBATE, EVENTOS, VARS
 
 -- ==========================================
--- INTERFAZ GRÁFICA (GUI) DE DEPURACIÓN
+-- INTERFAZ GRÁFICA (GUI)
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "TelemetriaLoggerGUI"
@@ -32,56 +37,89 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = PlayerGui
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 520, 0, 320)
-MainFrame.Position = UDim2.new(0.02, 0, 0.5, -160)
-MainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-MainFrame.BackgroundTransparency = 0.15
+MainFrame.Size = UDim2.new(0, 560, 0, 360)
+MainFrame.Position = UDim2.new(0.02, 0, 0.5, -180)
+MainFrame.BackgroundColor3 = Color3.fromRGB(18, 20, 26)
+MainFrame.BackgroundTransparency = 0.12
 MainFrame.BorderSizePixel = 1
-MainFrame.BorderColor3 = Color3.fromRGB(70, 80, 100)
+MainFrame.BorderColor3 = Color3.fromRGB(75, 85, 110)
 MainFrame.Active = true
 MainFrame.Draggable = true
 MainFrame.Parent = ScreenGui
 
+-- Barra Superior
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 30)
-TopBar.BackgroundColor3 = Color3.fromRGB(30, 34, 44)
+TopBar.BackgroundColor3 = Color3.fromRGB(28, 32, 42)
 TopBar.BorderSizePixel = 0
 TopBar.Parent = MainFrame
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(0.5, 0, 1, 0)
-Title.Position = UDim2.new(0.02, 0, 0, 0)
+Title.Size = UDim2.new(0.38, 0, 1, 0)
+Title.Position = UDim2.new(0.015, 0, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "📡 REGISTRO TOTAL [F4 Ocultar]"
+Title.Text = "📡 LOGGER [F4 Ocultar]"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.Font = Enum.Font.Code
-Title.TextSize = 14
+Title.TextSize = 13
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TopBar
 
-local BtnPausa = Instance.new("TextButton")
-BtnPausa.Size = UDim2.new(0, 75, 0, 22)
-BtnPausa.Position = UDim2.new(1, -160, 0, 4)
-BtnPausa.BackgroundColor3 = Color3.fromRGB(180, 120, 30)
-BtnPausa.Text = "PAUSAR"
-BtnPausa.TextColor3 = Color3.new(1, 1, 1)
-BtnPausa.Font = Enum.Font.Code
-BtnPausa.TextSize = 12
-BtnPausa.Parent = TopBar
+-- Función auxiliar para crear botones en la barra superior
+local function CrearBotonTop(texto, color, offsetX, ancho)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, ancho, 0, 22)
+	btn.Position = UDim2.new(1, offsetX, 0, 4)
+	btn.BackgroundColor3 = color
+	btn.Text = texto
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.Font = Enum.Font.Code
+	btn.TextSize = 11
+	btn.BorderSizePixel = 0
+	btn.Parent = TopBar
+	return btn
+end
 
-local BtnLimpiar = Instance.new("TextButton")
-BtnLimpiar.Size = UDim2.new(0, 75, 0, 22)
-BtnLimpiar.Position = UDim2.new(1, -80, 0, 4)
-BtnLimpiar.BackgroundColor3 = Color3.fromRGB(170, 50, 50)
-BtnLimpiar.Text = "LIMPIAR"
-BtnLimpiar.TextColor3 = Color3.new(1, 1, 1)
-BtnLimpiar.Font = Enum.Font.Code
-BtnLimpiar.TextSize = 12
-BtnLimpiar.Parent = TopBar
+local BtnPosNow  = CrearBotonTop("POS NOW", Color3.fromRGB(45, 110, 180), -315, 68)
+local BtnCopiar  = CrearBotonTop("COPIAR",  Color3.fromRGB(40, 145, 90),  -242, 75)
+local BtnPausa   = CrearBotonTop("PAUSAR",  Color3.fromRGB(180, 120, 30), -162, 75)
+local BtnLimpiar = CrearBotonTop("LIMPIAR", Color3.fromRGB(170, 50, 50),  -82,  75)
 
+-- Panel Fijo de Estado en Vivo del Muñeco (HUD)
+local LiveHUD = Instance.new("Frame")
+LiveHUD.Size = UDim2.new(1, -10, 0, 42)
+LiveHUD.Position = UDim2.new(0, 5, 0, 34)
+LiveHUD.BackgroundColor3 = Color3.fromRGB(25, 30, 40)
+LiveHUD.BorderSizePixel = 1
+LiveHUD.BorderColor3 = Color3.fromRGB(55, 65, 85)
+LiveHUD.Parent = MainFrame
+
+local LiveLabel1 = Instance.new("TextLabel")
+LiveLabel1.Size = UDim2.new(1, -10, 0, 20)
+LiveLabel1.Position = UDim2.new(0, 6, 0, 1)
+LiveLabel1.BackgroundTransparency = 1
+LiveLabel1.Text = "📍 Posición: Cargando... | Rotación: 0°"
+LiveLabel1.TextColor3 = Color3.fromRGB(110, 230, 255)
+LiveLabel1.Font = Enum.Font.Code
+LiveLabel1.TextSize = 12
+LiveLabel1.TextXAlignment = Enum.TextXAlignment.Left
+LiveLabel1.Parent = LiveHUD
+
+local LiveLabel2 = Instance.new("TextLabel")
+LiveLabel2.Size = UDim2.new(1, -10, 0, 20)
+LiveLabel2.Position = UDim2.new(0, 6, 0, 20)
+LiveLabel2.BackgroundTransparency = 1
+LiveLabel2.Text = "🏃 Estado: -- | Vel: 0 | Vida: --/--"
+LiveLabel2.TextColor3 = Color3.fromRGB(160, 255, 160)
+LiveLabel2.Font = Enum.Font.Code
+LiveLabel2.TextSize = 12
+LiveLabel2.TextXAlignment = Enum.TextXAlignment.Left
+LiveLabel2.Parent = LiveHUD
+
+-- Área de Logs Desplazable
 local ScrollFrame = Instance.new("ScrollingFrame")
-ScrollFrame.Size = UDim2.new(1, -10, 1, -40)
-ScrollFrame.Position = UDim2.new(0, 5, 0, 35)
+ScrollFrame.Size = UDim2.new(1, -10, 1, -85)
+ScrollFrame.Position = UDim2.new(0, 5, 0, 80)
 ScrollFrame.BackgroundTransparency = 1
 ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 ScrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -111,9 +149,12 @@ local function Registrar(categoria, mensaje)
 	local textoFormateado = string.format("[%s] [%s] %s", tiempo, categoria, mensaje)
 	
 	table.insert(LogsGuardados, textoFormateado)
-	print(textoFormateado) -- También lo envía a la consola F9
+	if #LogsGuardados > CONFIG.MaxLogsEnMemoria then
+		table.remove(LogsGuardados, 1)
+	end
 	
-	-- Crear etiqueta visual en la UI
+	print(textoFormateado)
+	
 	local Label = Instance.new("TextLabel")
 	Label.Size = UDim2.new(1, -10, 0, 0)
 	Label.AutomaticSize = Enum.AutomaticSize.Y
@@ -126,7 +167,6 @@ local function Registrar(categoria, mensaje)
 	Label.TextXAlignment = Enum.TextXAlignment.Left
 	Label.Parent = ScrollFrame
 	
-	-- Limitar cantidad de elementos en pantalla
 	local hijos = ScrollFrame:GetChildren()
 	if #hijos > CONFIG.MaxLogsEnPantalla then
 		for _, child in ipairs(hijos) do
@@ -137,11 +177,72 @@ local function Registrar(categoria, mensaje)
 		end
 	end
 	
-	-- Auto-scroll hacia abajo
 	ScrollFrame.CanvasPosition = Vector2.new(0, ScrollFrame.AbsoluteCanvasSize.Y)
 end
 
--- Controles de botones UI
+-- ==========================================
+-- ACCIONES DE BOTONES UI
+-- ==========================================
+BtnPosNow.MouseButton1Click:Connect(function()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if root then
+		local p = root.Position
+		Registrar("MOV", string.format("📌 MARCADOR MANUAL -> Vector3.new(%.2f, %.2f, %.2f)", p.X, p.Y, p.Z))
+	end
+end)
+
+BtnCopiar.MouseButton1Click:Connect(function()
+	local textoCompleto = table.concat(LogsGuardados, "\n")
+	if textoCompleto == "" then
+		textoCompleto = "Sin registros todavía."
+	end
+	
+	local copiado = false
+	if setclipboard then
+		pcall(function()
+			setclipboard(textoCompleto)
+			copiado = true
+		end)
+	elseif toclipboard then
+		pcall(function()
+			toclipboard(textoCompleto)
+			copiado = true
+		end)
+	end
+	
+	if copiado then
+		BtnCopiar.Text = "¡COPIADO!"
+		BtnCopiar.BackgroundColor3 = Color3.fromRGB(30, 180, 110)
+		task.delay(1.5, function()
+			if BtnCopiar then
+				BtnCopiar.Text = "COPIAR"
+				BtnCopiar.BackgroundColor3 = Color3.fromRGB(40, 145, 90)
+			end
+		end)
+	else
+		-- Respaldo visual si el entorno bloquea setclipboard
+		local CopyBox = Instance.new("TextBox")
+		CopyBox.Size = UDim2.new(0.9, 0, 0.7, 0)
+		CopyBox.Position = UDim2.new(0.05, 0, 0.2, 0)
+		CopyBox.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+		CopyBox.TextColor3 = Color3.new(1, 1, 1)
+		CopyBox.Font = Enum.Font.Code
+		CopyBox.TextSize = 11
+		CopyBox.MultiLine = true
+		CopyBox.ClearTextOnFocus = false
+		CopyBox.Text = textoCompleto
+		CopyBox.Parent = MainFrame
+		CopyBox:CaptureFocus()
+		CopyBox.SelectionStart = 1
+		CopyBox.CursorPosition = #textoCompleto + 1
+		
+		CopyBox.FocusLost:Connect(function()
+			CopyBox:Destroy()
+		end)
+	end
+end)
+
 BtnPausa.MouseButton1Click:Connect(function()
 	Pausado = not Pausado
 	BtnPausa.Text = Pausado and "REANUDAR" or "PAUSAR"
@@ -155,18 +256,59 @@ BtnLimpiar.MouseButton1Click:Connect(function()
 	LogsGuardados = {}
 end)
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
+UserInputService.InputBegan:Connect(function(input)
 	if input.KeyCode == CONFIG.TeclaToggleUI then
 		MainFrame.Visible = not MainFrame.Visible
 	end
 end)
 
 -- ==========================================
--- 1. RASTREO DE MOVIMIENTOS, ESTADO Y PODERES
+-- 1. ACTUALIZACIÓN DEL HUD EN VIVO Y MOVIMIENTOS
 -- ==========================================
 local UltimaPosicion = Vector3.zero
 local TiempoAcumulado = 0
+local TiempoHUD = 0
 
+RunService.Heartbeat:Connect(function(dt)
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	
+	-- Actualizar panel fijo de posición cada 0.1s
+	TiempoHUD += dt
+	if TiempoHUD >= 0.1 then
+		TiempoHUD = 0
+		if root and hum then
+			local pos = root.Position
+			local _, yaw, _ = root.CFrame:ToOrientation()
+			local grados = math.floor(math.deg(yaw))
+			local velReal = math.floor(root.AssemblyLinearVelocity.Magnitude)
+			local estado = hum:GetState().Name
+			
+			LiveLabel1.Text = string.format("📍 Pos: X=%.1f, Y=%.1f, Z=%.1f | Rot: %d°", pos.X, pos.Y, pos.Z, grados)
+			LiveLabel2.Text = string.format("🏃 Estado: %s | Vel: %d (Base:%d) | HP: %d/%d", estado, velReal, math.floor(hum.WalkSpeed), math.floor(hum.Health), math.floor(hum.MaxHealth))
+		else
+			LiveLabel1.Text = "📍 Posición: Muñeco no disponible"
+		end
+	end
+
+	-- Registrar en el historial si te moviste
+	TiempoAcumulado += dt
+	if TiempoAcumulado >= CONFIG.IntervaloMovimiento then
+		TiempoAcumulado = 0
+		if root then
+			local dist = (root.Position - UltimaPosicion).Magnitude
+			if dist >= CONFIG.DistanciaMinimaMov then
+				UltimaPosicion = root.Position
+				Registrar("MOV", string.format("Posición: X=%.1f, Y=%.1f, Z=%.1f (Movido %.1f studs)", root.Position.X, root.Position.Y, root.Position.Z, dist))
+			end
+		end
+	end
+end)
+
+-- ==========================================
+-- 2. MONITOREO DEL PERSONAJE Y PODERES
+-- ==========================================
 local function MonitorearPersonaje(character)
 	local humanoid = character:WaitForChild("Humanoid")
 	local rootPart = character:WaitForChild("HumanoidRootPart")
@@ -174,17 +316,14 @@ local function MonitorearPersonaje(character)
 	
 	Registrar("SISTEMA", "Personaje cargado. Monitoreo activo.")
 
-	-- Cambios de estado (Saltar, Caer, Nadar, Morir, Correr)
 	humanoid.StateChanged:Connect(function(_, nuevoEstado)
 		Registrar("MOV", "Estado cambiado a: " .. nuevoEstado.Name)
 	end)
 
-	-- Cambios de velocidad o salto (Buffs / Debuffs)
 	humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
 		Registrar("VARS", "Velocidad (WalkSpeed) cambió a: " .. humanoid.WalkSpeed)
 	end)
 
-	-- Cambios de vida del jugador
 	local vidaAnterior = humanoid.Health
 	humanoid.HealthChanged:Connect(function(nuevaVida)
 		local diff = math.floor(nuevaVida - vidaAnterior)
@@ -195,7 +334,6 @@ local function MonitorearPersonaje(character)
 		vidaAnterior = nuevaVida
 	end)
 
-	-- Detectar herramientas / poderes equipados o activados
 	local function ConectarTool(tool)
 		if not tool:IsA("Tool") then return end
 		tool.Equipped:Connect(function()
@@ -216,7 +354,6 @@ local function MonitorearPersonaje(character)
 	for _, item in ipairs(backpack:GetChildren()) do ConectarTool(item) end
 	backpack.ChildAdded:Connect(ConectarTool)
 
-	-- Detectar animaciones de habilidades/ataques
 	local animator = humanoid:WaitForChild("Animator")
 	animator.AnimationPlayed:Connect(function(track)
 		local animName = track.Animation and track.Animation.Name or "SinNombre"
@@ -225,30 +362,12 @@ local function MonitorearPersonaje(character)
 	end)
 end
 
--- Registro periódico de coordenadas exactas
-RunService.Heartbeat:Connect(function(dt)
-	TiempoAcumulado += dt
-	if TiempoAcumulado >= CONFIG.IntervaloMovimiento then
-		TiempoAcumulado = 0
-		local char = LocalPlayer.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if root then
-			local dist = (root.Position - UltimaPosicion).Magnitude
-			if dist >= CONFIG.DistanciaMinimaMov then
-				UltimaPosicion = root.Position
-				Registrar("MOV", string.format("Posición: X=%.1f, Y=%.1f, Z=%.1f (Movido %.1f studs)", root.Position.X, root.Position.Y, root.Position.Z, dist))
-			end
-		end
-	end
-end)
-
 -- ==========================================
--- 2. RASTREO DE TECLAS (HABILIDADES POR INPUT)
+-- 3. TECLAS Y CLICS (HABILIDADES POR INPUT)
 -- ==========================================
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then return end -- Ignora si estás escribiendo en el chat
+	if gameProcessed then return end
 	if input.UserInputType == Enum.UserInputType.Keyboard then
-		-- Filtrar teclas WASD para no saturar, registrar solo teclas de habilidades (Q, E, R, F, 1-9, etc.)
 		local k = input.KeyCode
 		if k ~= Enum.KeyCode.W and k ~= Enum.KeyCode.A and k ~= Enum.KeyCode.S and k ~= Enum.KeyCode.D and k ~= CONFIG.TeclaToggleUI then
 			Registrar("COMBATE", "Tecla de habilidad presionada: " .. k.Name)
@@ -261,15 +380,13 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 -- ==========================================
--- 3. RASTREO DE VARIABLES (LEADERSTATS Y ATRIBUTOS)
+-- 4. VARIABLES (LEADERSTATS Y ATRIBUTOS)
 -- ==========================================
 local function MonitorearVariables()
-	-- Atributos propios del jugador
 	LocalPlayer.AttributeChanged:Connect(function(attr)
 		Registrar("VARS", string.format("Atributo Jugador [%s] = %s", attr, tostring(LocalPlayer:GetAttribute(attr))))
 	end)
 
-	-- Leaderstats (Dinero, Nivel, XP, Kills, etc.)
 	local function ConectarStats(folder)
 		if folder.Name == "leaderstats" or folder:IsA("Folder") then
 			for _, val in ipairs(folder:GetChildren()) do
@@ -287,14 +404,14 @@ local function MonitorearVariables()
 end
 
 -- ==========================================
--- 4. RASTREO DE ENEMIGOS / NPCS CERCANOS
+-- 5. ENEMIGOS / NPCS CERCANOS
 -- ==========================================
 local EnemigosRastreados = {}
 
 local function RegistrarEnemigo(modelo)
 	if EnemigosRastreados[modelo] then return end
 	if modelo == LocalPlayer.Character then return end
-	if Players:GetPlayerFromCharacter(modelo) then return end -- Ignorar otros jugadores si solo quieres NPCs
+	if Players:GetPlayerFromCharacter(modelo) then return end
 	
 	local hum = modelo:FindFirstChildOfClass("Humanoid")
 	local root = modelo:FindFirstChild("HumanoidRootPart") or modelo.PrimaryPart
@@ -321,7 +438,6 @@ local function RegistrarEnemigo(modelo)
 	end)
 end
 
--- Escanear enemigos existentes y nuevos en Workspace
 for _, obj in ipairs(Workspace:GetDescendants()) do
 	if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") then
 		RegistrarEnemigo(obj)
@@ -338,7 +454,7 @@ Workspace.DescendantAdded:Connect(function(obj)
 end)
 
 -- ==========================================
--- 5. RASTREO DE EVENTOS (REMOTEEVENTS)
+-- 6. EVENTOS DE RED (REMOTEEVENTS)
 -- ==========================================
 local function MonitorearEventos(contenedor)
 	for _, obj in ipairs(contenedor:GetDescendants()) do
@@ -346,7 +462,7 @@ local function MonitorearEventos(contenedor)
 			obj.OnClientEvent:Connect(function(...)
 				local args = {...}
 				local resumenArgs = {}
-				for i, v in ipairs(args) do
+				for _, v in ipairs(args) do
 					table.insert(resumenArgs, tostring(v))
 				end
 				Registrar("EVENTOS", string.format("RemoteEvent recibido [%s] | Datos: (%s)", obj.Name, table.concat(resumenArgs, ", ")))
@@ -366,4 +482,4 @@ end
 LocalPlayer.CharacterAdded:Connect(MonitorearPersonaje)
 MonitorearVariables()
 
-Registrar("SISTEMA", "Logger inicializado correctamente.")
+Registrar("SISTEMA", "Logger v2 listo: HUD en vivo + Botón Copiar.")
